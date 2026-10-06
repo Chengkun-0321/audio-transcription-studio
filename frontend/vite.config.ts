@@ -31,7 +31,18 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), tailwindcss()],
-    server: { port: frontendPort, strictPort: true, proxy },
-    preview: { port: frontendPort, strictPort: true, proxy },
+    server: {
+      port: frontendPort,
+      strictPort: true,
+      proxy,
+      allowedHosts: ["translation.hongmingli.com.tw"],
+    },
+
+    preview: {
+      port: frontendPort,
+      strictPort: true,
+      proxy,
+      allowedHosts: ["translation.hongmingli.com.tw"],
+    },
   };
 });
