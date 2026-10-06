@@ -46,6 +46,7 @@ cd backend && .venv/bin/python -c "from app.main import app" # 後端 import 驗
 ### 儲存（檔案系統即資料庫）
 
 - `data/inbox/<id>/`（未分類）與 `data/library/<資料夾>/<id>/`；每個媒體目錄含 `source.*`、`meta.json`、`jobs/<job-id>.json`、`jobs/<job-id>.segments.json`
+- `data/transfers/<id>/`：「下載到我的電腦」（job `target=client`）的暫存，結構同媒體目錄但不在 `iter_media_dirs` 內（不進媒體庫、不能轉錄）；job 查找走 `_iter_job_dirs` 才涵蓋得到。發起者瀏覽器取走後即刪，其餘由 `cleanup_transfers` 依 TTL 清掉。只有發起者看得到進度（前端 `lib/transfers.ts` 存 localStorage，`AppContext` 過濾並在完成時自動存檔）
 - 搬移/改名資料夾 = 搬目錄；JSON 一律 `atomic_write_json`（tmp + rename），前端輪詢不會讀到半成品
 - `storage._JOB_PATHS` 是 job-id → 路徑的記憶體索引（假設單一 uvicorn process）；任何搬動目錄的操作後要 `_reindex_jobs`，miss 時會 fallback 掃描
 - `storage._ACTIVE_JOBS` 是進行中 job-id 集合：`create_job` 加入、`update_job` 進終態／`delete_media` 移除；`list_jobs(active_only=True)`（前端輪詢、`models._in_use`）只讀這些檔，不全掃。狀態仍以 job 檔為準

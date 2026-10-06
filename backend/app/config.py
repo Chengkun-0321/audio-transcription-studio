@@ -15,6 +15,10 @@ BACKEND_DIR = PROJECT_ROOT / "backend"
 DATA_DIR = PROJECT_ROOT / "data"
 LIBRARY_DIR = DATA_DIR / "library"
 INBOX_DIR = DATA_DIR / "inbox"
+# 「下載到我的電腦」的暫存：伺服器代下載後串給發起者瀏覽器，傳完即刪，不進媒體庫
+TRANSFER_DIR = DATA_DIR / "transfers"
+# 暫存在終態（完成但沒被取走、失敗、中斷）超過此秒數就清掉
+TRANSFER_TTL_SECONDS = 3600
 
 # Port 與 HF_TOKEN 統一由專案根目錄 .env 管理。
 load_dotenv(PROJECT_ROOT / ".env")
@@ -85,3 +89,4 @@ def ensure_dirs() -> None:
     """建立 data/ 目錄骨架（app 啟動時呼叫，冪等）。"""
     LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
     INBOX_DIR.mkdir(parents=True, exist_ok=True)
+    TRANSFER_DIR.mkdir(parents=True, exist_ok=True)

@@ -36,8 +36,10 @@ export const api = {
   deleteMedia: (id: string) => request<{ ok: boolean }>(`/api/media/${id}`, { method: "DELETE" }),
   mediaFileUrl: (id: string) => `/api/media/${id}/file`,
 
-  downloadYoutube: (url: string, format: "mp4" | "mp3", folder?: string | null) =>
-    request<{ media: Media; job: Job }>("/api/media/youtube", json({ url, format, folder })),
+  /** target=client：伺服器代下載後由這個瀏覽器取走（media 為 null）；library：存進媒體庫 */
+  downloadYoutube: (url: string, format: "mp4" | "mp3", folder: string | null, target: "library" | "client") =>
+    request<{ media: Media | null; job: Job }>("/api/media/youtube", json({ url, format, folder, target })),
+  transferFileUrl: (jobId: string) => `/api/media/transfers/${jobId}/file`,
 
   listFolders: () => request<Folder[]>("/api/folders"),
   createFolder: (name: string) => request<{ ok: boolean }>("/api/folders", json({ name })),

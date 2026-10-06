@@ -32,6 +32,8 @@ export interface Job {
   // -- 下載任務專屬 --
   url?: string;
   format?: string;
+  /** library = 存進媒體庫；client = 傳回發起者裝置（舊任務沒有此欄位 = library） */
+  target?: "library" | "client";
   /** 下載速度字串（yt-dlp 提供），如 "10.84MiB/s" */
   speed?: string | null;
   /** 列表 API 附帶的媒體標題（顯示用） */

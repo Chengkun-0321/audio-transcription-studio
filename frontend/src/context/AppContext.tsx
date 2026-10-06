@@ -5,6 +5,9 @@
  * 分頁在背景時完全暫停，回到前景立即補抓一次。
  * 任務從 active 集合消失（完成/失敗/終止）時遞增 jobsVersion，
  * 各頁面把它放進 useEffect 依賴即可自動重新抓資料。
+ *
+ * 「下載到我的電腦」只顯示本瀏覽器發起的（lib/transfers），完成時在這裡自動觸發存檔，
+ * 所以發起後切到別頁、甚至關掉分頁再回來（暫存 TTL 內）都拿得到檔案。
  */
 import {
   createContext,
@@ -16,6 +19,7 @@ import {
   type ReactNode,
 } from "react";
 import { api } from "../lib/api";
+import { myTransfers, saveTransfer, untrackTransfer } from "../lib/transfers";
 import type { Job } from "../lib/types";
 
 /* ---------- Toast ---------- */
@@ -48,6 +52,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [activeJobs, setActiveJobs] = useState<Job[]>([]);
   const [jobsVersion, setJobsVersion] = useState(0);
   const prevActiveIds = useRef<Set<string>>(new Set());
+  /** 正在查詢結果的自己的下載，避免輪詢重疊時重複存檔 */
+  const resolving = useRef<Set<string>>(new Set());
 
   const dismissToast = useCallback((id: number) => {
     setToasts((t) => t.filter((x) => x.id !== id));
@@ -62,9 +68,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [dismissToast],
   );
 
+  /** 自己的下載離開 active 集合：完成就存檔，失敗就提示；查不到（已取走/過期/終止）就忘掉。 */
+  const resolveTransfer = useCallback(
+    async (id: string) => {
+      resolving.current.add(id);
+      try {
+        const job = await api.getJob(id);
+        if (job.status === "done") {
+          if (document.hidden) return; // 背景分頁可能被擋下載，回前景的下一輪再存
+          saveTransfer(id);
+          untrackTransfer(id);
+          toast(`下載完成，開始存檔：${job.media_title ?? ""}`.trim(), "success");
+        } else if (job.status === "error") {
+          untrackTransfer(id);
+          toast(job.error_message ?? "下載失敗", "error");
+        } else if (job.status === "cancelled") {
+          untrackTransfer(id);
+        }
+        // queued/processing：輪詢回應比建立任務早到，下一輪就會出現在 active 集合
+      } catch {
+        untrackTransfer(id); // 404：檔案已取走、過期或任務被終止
+      } finally {
+        resolving.current.delete(id);
+      }
+    },
+    [toast],
+  );
+
   const poll = useCallback(async () => {
     try {
-      const jobs = await api.listJobs(true);
+      const all = await api.listJobs(true);
+      const mine = myTransfers();
+      // 別人的「下載到我的電腦」不顯示
+      const jobs = all.filter((j) => j.target !== "client" || mine.has(j.id));
+      const allIds = new Set(all.map((j) => j.id));
+      for (const id of mine) if (!allIds.has(id) && !resolving.current.has(id)) resolveTransfer(id);
       const ids = new Set(jobs.map((j) => j.id));
       // 有任務從 active 消失 = 完成或失敗 → 通知頁面刷新
       let finished = false;
@@ -75,7 +113,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch {
       /* 後端未啟動時安靜略過，啟動後自然恢復 */
     }
-  }, []);
+  }, [resolveTransfer]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;

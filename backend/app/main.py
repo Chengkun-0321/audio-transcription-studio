@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import config, storage
 from .routers import folders, jobs, media, models
 
-# 啟動時確保 data/library 與 data/inbox 存在（檔案系統即資料庫，見 storage.py）
+# 啟動時確保 data/library、data/inbox、data/transfers 存在（檔案系統即資料庫，見 storage.py）
 config.ensure_dirs()
 
 
@@ -24,6 +24,7 @@ async def lifespan(_app: FastAPI):
     n = storage.recover_interrupted_jobs()
     if n:
         logging.getLogger("uvicorn.error").info("已將 %d 個中斷的任務標為錯誤", n)
+    storage.cleanup_transfers()
     yield
 
 

@@ -2,7 +2,7 @@
 
 ## 專案結構與模組分工
 
-這是單人使用的本機語音轉錄與媒體下載工具。`backend/app/` 放 FastAPI 入口 `main.py`、API 路由 `routers/`、檔案儲存層 `storage.py` 和處理流程 `services/`。`frontend/src/` 放 React 頁面、元件、Context、Hooks，以及 `lib/` 中的 API 與型別。使用者媒體和任務 JSON 存於 `data/inbox/`、`data/library/`；下載的 AI 模型存於 `models/`。可選的 Whisper 模型清單只定義在 `config.WHISPER_MODELS`（前端由 `GET /api/models` 取得），模型下載／刪除集中在 `services/models.py`，轉錄任務第一次用到某模型時自動下載（stage `fetch_model`）。這些執行期目錄都不進版控。功能與處理流程分別見 `README.md`、`詳細實作說明.md`。
+這是單人使用的本機語音轉錄與媒體下載工具。`backend/app/` 放 FastAPI 入口 `main.py`、API 路由 `routers/`、檔案儲存層 `storage.py` 和處理流程 `services/`。`frontend/src/` 放 React 頁面、元件、Context、Hooks，以及 `lib/` 中的 API 與型別。使用者媒體和任務 JSON 存於 `data/inbox/`、`data/library/`；「下載到我的電腦」（job `target=client`）暫存於 `data/transfers/`，不進媒體庫、由發起者瀏覽器取走後即刪、其餘依 TTL 清掉，只有發起者看得到進度（`frontend/src/lib/transfers.ts`）；下載的 AI 模型存於 `models/`。可選的 Whisper 模型清單只定義在 `config.WHISPER_MODELS`（前端由 `GET /api/models` 取得），模型下載／刪除集中在 `services/models.py`，轉錄任務第一次用到某模型時自動下載（stage `fetch_model`）。這些執行期目錄都不進版控。功能與處理流程分別見 `README.md`、`詳細實作說明.md`。
 
 ## 建置、驗證與開發指令
 

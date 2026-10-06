@@ -73,7 +73,7 @@ export function TaskDrawer() {
                     <li key={job.id} className="rounded-row bg-fg/[0.04] p-3">
                       <div className="flex items-center justify-between gap-2">
                         <Link
-                          to={`/media/${job.media_id}`}
+                          to={job.target === "client" ? "/" : `/media/${job.media_id}`}
                           onClick={() => setOpen(false)}
                           className="min-w-0 truncate text-sm font-medium hover:text-sonar"
                         >
@@ -96,7 +96,10 @@ export function TaskDrawer() {
                           { label: "進度", value: `${job.progress}%`, mono: true },
                           job.type === "transcribe"
                             ? { label: "模型", value: jobModel(job), mono: true }
-                            : { label: "類型", value: `下載 ${job.format?.toUpperCase() ?? ""}` },
+                            : {
+                                label: "類型",
+                                value: `${job.target === "client" ? "下載到我的電腦" : "下載"} ${job.format?.toUpperCase() ?? ""}`,
+                              },
                           !!job.speed && { label: "速度", value: job.speed, mono: true },
                         ]}
                       />

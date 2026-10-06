@@ -3,6 +3,7 @@
 目錄結構:
   data/inbox/<media-id>/            未歸類（預設落點）
   data/library/<folder>/<media-id>/ 已歸類
+  data/transfers/<id>/              「下載到我的電腦」暫存（同結構，不算媒體，傳完即刪）
   <media-id>/source.<ext>           原始媒體
   <media-id>/meta.json              檔案層級 metadata
   <media-id>/jobs/<job-id>.json     任務狀態
@@ -149,7 +150,19 @@ def create_media_entry(
     base = folder_dir(folder)
     if folder and not base.exists():
         raise FileNotFoundError(f"資料夾不存在: {folder}")
-    media_dir = base / new_media_id()
+    return _init_entry(base / new_media_id(), title, original_filename,
+                       source_type, source_url, ext)
+
+
+def create_transfer_entry(url: str) -> Path:
+    """建立「下載到我的電腦」暫存目錄：結構同媒體目錄，但不在 inbox/library 下，
+    所以不會出現在媒體庫、也不能被轉錄。"""
+    return _init_entry(config.TRANSFER_DIR / new_media_id(), url, "", "youtube", url, None)
+
+
+def _init_entry(media_dir: Path, title: str, original_filename: str, source_type: str,
+                source_url: Optional[str], ext: Optional[str]) -> Path:
+    """建立目錄（含 jobs/）並寫入初始 meta.json。"""
     (media_dir / "jobs").mkdir(parents=True)
     meta = {
         "id": media_dir.name,
@@ -223,6 +236,46 @@ def delete_media(media_dir: Path) -> None:
         _JOB_PATHS.pop(p.stem, None)
         _ACTIVE_JOBS.discard(p.stem)
     shutil.rmtree(media_dir)
+
+
+def transfer_dir(job_id: str) -> Optional[Path]:
+    """job ID → 暫存目錄；不是「下載到我的電腦」的任務回傳 None。"""
+    p = job_path(job_id)
+    if p is None or p.parent.parent.parent != config.TRANSFER_DIR:
+        return None
+    return p.parent.parent
+
+
+def delete_transfer(transfer: Path) -> None:
+    """刪除暫存目錄；已被別人刪掉（重複請求、清理撞期）不算錯。"""
+    try:
+        delete_media(transfer)
+    except FileNotFoundError:
+        pass
+
+
+def cleanup_transfers() -> int:
+    """清掉過期暫存：任務已結束超過 TTL，或建立超過 TTL 仍沒有 job 檔的殘骸。回傳筆數。
+
+    以 job 檔 mtime 當結束時間（終態後不會再寫）；失敗的也留 TTL，讓發起者的瀏覽器讀得到錯誤。
+    """
+    count = 0
+    now = time.time()
+    for d in list(_iter_transfer_dirs()):
+        job_files = [p for p in (d / "jobs").glob("*.json") if not p.name.endswith(".segments.json")]
+        try:
+            if job_files:
+                if read_json(job_files[0]).get("status") in _ACTIVE_STATUSES:
+                    continue
+                age = now - job_files[0].stat().st_mtime
+            else:
+                age = now - d.stat().st_mtime
+        except (OSError, ValueError):
+            continue  # 寫入中或剛被刪除，下次再看
+        if age >= config.TRANSFER_TTL_SECONDS:
+            delete_transfer(d)
+            count += 1
+    return count
 
 
 # ---------- folders ----------
@@ -323,7 +376,7 @@ def job_path(job_id: str) -> Optional[Path]:
     p = _JOB_PATHS.get(job_id)
     if p and p.exists():
         return p
-    for d in iter_media_dirs():  # 重啟後 fallback 掃描
+    for d in _iter_job_dirs():  # 重啟後 fallback 掃描
         cand = d / "jobs" / f"{job_id}.json"
         if cand.exists():
             _JOB_PATHS[job_id] = cand
@@ -376,9 +429,23 @@ def request_cancel(job_id: str) -> dict:
         raise ValueError("任務已結束，無法終止") from None  # 檢查後的瞬間剛好結束
 
 
+def _iter_transfer_dirs() -> Iterator[Path]:
+    """走訪「下載到我的電腦」的暫存目錄。"""
+    if config.TRANSFER_DIR.is_dir():
+        for d in sorted(config.TRANSFER_DIR.iterdir()):
+            if d.is_dir():
+                yield d
+
+
+def _iter_job_dirs() -> Iterator[Path]:
+    """所有可能有 job 檔的目錄：媒體目錄 + 暫存目錄。"""
+    yield from iter_media_dirs()
+    yield from _iter_transfer_dirs()
+
+
 def _iter_job_files() -> Iterator[tuple[Path, Path]]:
-    """走訪全部 job 檔，回傳 (媒體目錄, job 檔路徑)。"""
-    for d in iter_media_dirs():
+    """走訪全部 job 檔，回傳 (所屬目錄, job 檔路徑)。"""
+    for d in _iter_job_dirs():
         for p in (d / "jobs").glob("*.json"):
             if not p.name.endswith(".segments.json"):
                 yield d, p
