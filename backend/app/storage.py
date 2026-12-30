@@ -305,7 +305,7 @@ def create_folder(name: str) -> None:
 
 def rename_folder(old: str, new: str) -> None:
     """改名資料夾（rename 目錄本身），並重建夾內所有 job 的路徑索引。"""
-    if not valid_folder_name(new):
+    if not (valid_folder_name(old) and valid_folder_name(new)):
         raise ValueError("資料夾名稱不合法")
     src, dst = config.LIBRARY_DIR / old, config.LIBRARY_DIR / new
     if not src.exists():
@@ -319,7 +319,12 @@ def rename_folder(old: str, new: str) -> None:
 
 
 def delete_folder(name: str) -> int:
-    """刪除資料夾；內含媒體先移回 inbox（不破壞資料）。回傳移動數量。"""
+    """刪除資料夾；內含媒體先移回 inbox（不破壞資料）。回傳移動數量。
+
+    名稱一定要先驗證：".." 會指到 data/ 本身，後面的 rmtree 會把所有錄音刪光。
+    """
+    if not valid_folder_name(name):
+        raise ValueError("資料夾名稱不合法")
     path = config.LIBRARY_DIR / name
     if not path.exists():
         raise FileNotFoundError(f"資料夾不存在: {name}")

@@ -44,6 +44,8 @@ def delete(name: str):
     """刪除資料夾；夾內媒體自動移回「未分類」，不刪媒體。"""
     try:
         moved = storage.delete_folder(name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     except FileNotFoundError as e:
         raise HTTPException(404, str(e))
     return {"ok": True, "moved_to_inbox": moved}
