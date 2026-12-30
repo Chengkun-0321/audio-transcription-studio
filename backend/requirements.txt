@@ -5,9 +5,9 @@ python-multipart              # FastAPI 處理 multipart 上傳所需
 python-dotenv                 # 讀根目錄 .env（Port 與 HF_TOKEN）
 
 # 轉錄與音訊處理
-mlx-whisper                   # Whisper 的 Apple Silicon MLX 移植（Metal GPU 加速）
+mlx-whisper==0.4.3            # Whisper 的 Apple Silicon MLX 移植（Metal GPU 加速）；鎖版：transcriber._reuse_encoder 替換其內部方法
 silero-vad                    # 語音活動偵測：切除靜音段，防 Whisper 幻覺（模型隨套件內建）
-opencc-python-reimplemented   # 簡體 → 台灣繁體（s2twp）
+opencc-python-reimplemented   # 簡體 → 台灣繁體（s2tw，只轉字形）
 soundfile                     # 音訊檔讀寫（pyannote 相依）
 
 # 說話者識別（spawn 子行程以 MPS 運算，失敗退回 CPU；模型為 HF gated，需根目錄 .env 的 HF_TOKEN）

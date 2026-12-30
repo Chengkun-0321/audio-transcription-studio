@@ -28,7 +28,7 @@ cp .env.example .env
 | 上傳 | 拖放多檔（MP3/MP4/M4A/MOV/AAC/WAV/OGG/OPUS/MPEG/WMA/WMV） |
 | Whisper 模型 | tiny／base／small／medium／large-v2／large-v3／large-v3-turbo（預設）任選，第一次使用自動下載 |
 | 模型管理 | 「模型」頁查看下載狀態與佔用空間，可預先下載、取消、刪除 |
-| 語言 | 自動偵測／繁中／English／其他 18 種；中文結果自動轉繁體（OpenCC s2twp） |
+| 語言 | 自動偵測／繁中／English／其他 18 種；中文結果自動轉繁體（OpenCC s2tw） |
 | 說話者識別 | pyannote community-1，CPU 運算（預設關，長音檔慢） |
 | 音訊修復 | DeepFilterNet 官方執行檔（backend/bin/deep-filter） |
 | 站內播放 | 影片/音訊直接播放，逐字稿點時間戳跳轉、播放跟隨高亮 |

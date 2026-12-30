@@ -78,9 +78,11 @@ cd backend && .venv/bin/python -c "from app.main import app" # 後端 import 驗
 - **pyannote 4.x**：pipeline 回傳 `DiarizeOutput`，用 `.exclusive_speaker_diarization`；跑在 MPS（實測 4.0.7 + torch 2.12 與 CPU 逐段相同、快約 13 倍），失敗自動退回 CPU；`embedding_batch_size=8` 壓峰值
 - **pyannote 只能在子行程 import**：其相依 optuna 會把 ImportError 連同 traceback 永久存在模組裡，經 `f_back` 釘住 import 當下整條呼叫鏈的區域變數（音訊陣列、pipeline 永遠回收不了）；另外 `silero_vad` import 時會把 torch 全域執行緒設為 1，同 process 的 pyannote 會變單執行緒
 - **不要加回** Whisper 的跨塊 `initial_prompt` 與 `hallucination_silence_threshold`：實測前者慢 2.6 倍、句子黏成 30 秒一段且會傳染錯字，後者會整句漏掉真實語音
+- **`condition_on_previous_text=False` 不可拿掉**：mlx_whisper 預設 True，會把前一個 30 秒窗的錯字與重複往下傳（舊逐字稿 63 個句內重複有 49 個落在塊尾 3 秒內），並觸發大量升溫重試。代價：46 分鐘會議實測約少 1% 真實內容（多為半句或口頭語），重複與亂編明顯減少
+- **mlx-whisper 鎖 0.4.3**：`transcriber._reuse_encoder` 暫時替換 `Whisper.decode`／`forward_with_cross_qk`，讓每窗 encoder 只跑一次（實測輸出逐字相同）。升版前要確認這兩個方法的介面與呼叫順序沒變
 - **MLX 快取上限**：`config.MLX_CACHE_LIMIT_MB`（256）不可拿掉，MLX 預設無上限，實測 large-v3 50 秒內衝破 11GB
 - **HF_TOKEN** 在根目錄 `.env`（gitignore），pyannote gated model 用；帳號需在 HF 網站接受 `pyannote/speaker-diarization-community-1` 條款
-- **中文輸出**：zh 結果一律過 OpenCC（segments 用 s2twp、words 用 s2t 保持字數對齊），不要移除
+- **中文輸出**：zh 結果一律過 OpenCC（segments 用 s2tw、words 用 s2t 保持字數對齊），不要移除；也不要換回 s2twp，它會改掉說出口的詞（通過→透過、支持→支援）
 - **前後端對應**：模型清單只在 `config.WHISPER_MODELS`；job `stage` 名稱在後端與 `frontend/src/lib/format.ts`（`STAGE_LABEL`）兩邊都要改。舊版 job 只有 `mode`（cheetah/dolphin/whale），靠 `config.LEGACY_MODES` 與 `format.ts` 的 `jobModel()` 對應回模型名，兩邊對照表要一致
 
 ## 慣例

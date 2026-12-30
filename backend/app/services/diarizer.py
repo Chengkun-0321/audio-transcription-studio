@@ -224,13 +224,13 @@ def assign_speakers(segments: list[dict], turns: list[Turn],
     """逐字指派說話者，句中換人時切句；回傳新的 segments 列表。
 
     沒有逐字時間戳的句子退回整句指派。切開的句子文字由字詞重組，中文再過一次
-    s2twp（字詞已是 s2t 繁體，s2twp 補上台灣用語）；沒切開的句子保留原文字。
+    s2tw（字詞已是 s2t 繁體，s2tw 補上台灣字形，如 裏→裡）；沒切開的句子保留原文字。
     """
     lookup = _Lookup(turns)
-    s2twp = None
+    s2tw = None
     if (language or "").startswith("zh"):
         from opencc import OpenCC
-        s2twp = OpenCC("s2twp")
+        s2tw = OpenCC("s2tw")
 
     out: list[dict] = []
     for seg in segments:
@@ -260,7 +260,7 @@ def assign_speakers(segments: list[dict], turns: list[Turn],
             out.append({
                 "start": seg["start"] if k == 0 else ws[0]["start"],
                 "end": seg["end"] if k == len(runs) - 1 else ws[-1]["end"],
-                "text": s2twp.convert(text) if s2twp else text,
+                "text": s2tw.convert(text) if s2tw else text,
                 "words": ws,
                 "speaker": spk,
             })

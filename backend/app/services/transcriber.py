@@ -4,16 +4,19 @@
 1. silero-vad 找出語音區間，切除長靜音 —— Whisper 靜音幻覺的主要防線
 2. 語音區間合併成 <= CHUNK_SECONDS 的塊（只在停頓處切，不切斷字），逐塊丟給
    mlx-whisper，每塊完成即回報進度（真實進度，非動畫）
-3. 時間戳映射回原始時間軸；濾掉字幕殘留幻覺句與重複迴圈；中文結果用 OpenCC s2twp 轉繁體
+3. 時間戳映射回原始時間軸；濾掉字幕殘留幻覺句與重複迴圈；中文結果用 OpenCC s2tw 轉繁體
 
 刻意不用的 Whisper 選項（實測 large-v3 會議錄音）：
 - initial_prompt 帶上一塊結尾：推理慢 2.6 倍、句子黏成 30 秒一段，還把上一塊的錯字帶進下一塊
 - hallucination_silence_threshold：會整句漏掉真實的短語音、慢 15%；靜音幻覺已由 VAD 處理
+- condition_on_previous_text（mlx_whisper 預設 True，這裡關掉）：把前一個 30 秒窗的輸出當提示，
+  錯字與重複會一路往下傳，塊尾常出現沒人講過的句子，且反覆升溫重試拖慢速度
 """
 from __future__ import annotations
 
 import gc
 import re
+from contextlib import contextmanager
 from itertools import groupby
 from pathlib import Path
 from typing import Callable, Optional
@@ -106,6 +109,39 @@ def _speech_chunks(audio: np.ndarray) -> list[tuple[int, int]]:
     return [c for s, e in chunks for c in _quiet_cut(audio, s, e)]
 
 
+@contextmanager
+def _reuse_encoder():
+    """讓 mlx_whisper 同一個 30 秒窗只跑一次 encoder（輸出不變，只省時間）。
+
+    原本每窗解碼跑一次、word_timestamps 對齊再跑一次，升溫重試時每次又重跑；
+    這裡把 decode() 算好的 audio_features 留給同一窗後續使用。
+    暫時替換 Whisper 類別的方法，離開時還原並丟掉特徵；轉錄任務一次只跑一個
+    （pipeline._job_lock），不會互相干擾。依賴套件內部介面，故 requirements 鎖 mlx-whisper 版本。
+    """
+    from mlx_whisper.whisper import Whisper
+
+    decode, forward = Whisper.decode, Whisper.forward_with_cross_qk
+    window = features = None
+
+    def cached_decode(self, mel, *args, **kwargs):
+        nonlocal window, features
+        # 同一窗的重試會傳入同一個 mel 物件；decode 接受 encoder 輸出取代 mel
+        result = decode(self, features if mel is window else mel, *args, **kwargs)
+        window, features = mel, result.audio_features
+        return result
+
+    def cached_forward(self, _mel, tokens):
+        # 逐字對齊一定緊接在同一窗的 decode 之後，直接用該窗的特徵
+        logits, _, cross_qk = self.decoder(tokens, features[None])
+        return logits, cross_qk
+
+    Whisper.decode, Whisper.forward_with_cross_qk = cached_decode, cached_forward
+    try:
+        yield
+    finally:
+        Whisper.decode, Whisper.forward_with_cross_qk = decode, forward
+
+
 def _is_credit(text: str) -> bool:
     return bool(_CREDIT_RE.search(text))
 
@@ -121,11 +157,15 @@ def _drop_repeats(segments: list[dict]) -> list[dict]:
 
 
 def _to_traditional(segments: list[dict]) -> None:
-    """簡體→台灣繁體（s2twp 含用語轉換）；逐字時間戳用 s2t 保持字數對齊。"""
+    """簡體→台灣繁體，只轉字形；逐字時間戳用 s2t 保持字數對齊。
+
+    不用 s2twp：它會連用語一起換，把說話者真的講出口的詞改掉
+    （通過→透過、支持→支援、對象→物件、程序→程式）。
+    """
     from opencc import OpenCC
-    s2twp, s2t = OpenCC("s2twp"), OpenCC("s2t")
+    s2tw, s2t = OpenCC("s2tw"), OpenCC("s2t")
     for seg in segments:
-        seg["text"] = s2twp.convert(seg["text"])
+        seg["text"] = s2tw.convert(seg["text"])
         for w in seg.get("words", []):
             w["word"] = s2t.convert(w["word"])
 
@@ -180,13 +220,15 @@ def transcribe(
 
     for s, e in chunks:
         offset = s / SAMPLE_RATE
-        result = mlx_whisper.transcribe(
-            audio[s:e],
-            path_or_hf_repo=model,
-            language=detected,
-            word_timestamps=True,
-            verbose=None,
-        )
+        with _reuse_encoder():
+            result = mlx_whisper.transcribe(
+                audio[s:e],
+                path_or_hf_repo=model,
+                language=detected,
+                word_timestamps=True,
+                condition_on_previous_text=False,
+                verbose=None,
+            )
         if detected is None:
             detected = result.get("language")
         for seg in result["segments"]:
