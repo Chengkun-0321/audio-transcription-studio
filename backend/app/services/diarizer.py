@@ -223,8 +223,11 @@ def assign_speakers(segments: list[dict], turns: list[Turn],
                     language: Optional[str]) -> list[dict]:
     """逐字指派說話者，句中換人時切句；回傳新的 segments 列表。
 
-    沒有逐字時間戳的句子退回整句指派。切開的句子文字由字詞重組，中文再過一次
-    s2tw（字詞已是 s2t 繁體，s2tw 補上台灣字形，如 裏→裡）；沒切開的句子保留原文字。
+    沒有逐字時間戳的句子退回整句指派；沒切開的句子保留原文字。切開的句子文字由字詞重組：
+    - 字詞接起來等於整句文字（Qwen、非中文）：直接用。已是定稿的繁體再過 s2tw 會改壞，
+      如「只有」變「隻有」
+    - 不相等（Whisper 中文，字詞是逐字 s2t）：再過一次 s2tw，靠前後文補正詞組，
+      如 關系→關係、裏→裡
     """
     lookup = _Lookup(turns)
     s2tw = None
@@ -254,13 +257,14 @@ def assign_speakers(segments: list[dict], turns: list[Turn],
             seg["speaker"] = runs[0][0]
             out.append(seg)
             continue
+        final = "".join(w["word"] for w in words).strip() == seg["text"]
         for k, (spk, i, j) in enumerate(runs):
             ws = words[i:j]
             text = "".join(w["word"] for w in ws).strip()
             out.append({
                 "start": seg["start"] if k == 0 else ws[0]["start"],
                 "end": seg["end"] if k == len(runs) - 1 else ws[-1]["end"],
-                "text": s2tw.convert(text) if s2tw else text,
+                "text": s2tw.convert(text) if s2tw and not final else text,
                 "words": ws,
                 "speaker": spk,
             })

@@ -56,7 +56,7 @@ app.add_middleware(
 app.include_router(media.router)    # 媒體：上傳、YouTube 下載、播放串流、改名、搬移、刪除
 app.include_router(folders.router)  # 資料夾：列表、建立、改名、刪除
 app.include_router(jobs.router)     # 任務：建立轉錄、查進度、終止、取結果、匯出
-app.include_router(models.router)   # 模型：Whisper 模型清單、預先下載、取消、刪除
+app.include_router(models.router)   # 模型：轉錄模型清單、預先下載、取消、刪除
 
 
 @app.get("/api/health")

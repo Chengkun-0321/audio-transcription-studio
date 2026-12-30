@@ -1,5 +1,5 @@
 /**
- * 模型頁：列出所有 Whisper 模型與本機狀態（已下載／下載中／未下載、佔用空間），
+ * 模型頁：列出所有轉錄模型與本機狀態（已下載／下載中／未下載、佔用空間），
  * 可預先下載、取消下載、刪除。轉錄任務第一次用到某模型時也會自動下載，進度同樣顯示在這裡。
  * 下載中或有轉錄任務時每 1.5 秒輪詢，其餘靠 jobsVersion 刷新。
  */
@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { useApp } from "../context/AppContext";
 import { api } from "../lib/api";
 import { fmtBytes } from "../lib/format";
-import type { WhisperModel } from "../lib/types";
+import type { TranscribeModel } from "../lib/types";
 import { CheckDraw } from "../components/sonar";
 import { Badge, Button, ConfirmDialog, IconButton, MetaLine, ProgressBar } from "../components/ui";
 
@@ -29,8 +29,8 @@ function TrashIcon() {
 
 export function ModelsPage() {
   const { toast, activeJobs, jobsVersion } = useApp();
-  const [models, setModels] = useState<WhisperModel[] | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<WhisperModel | null>(null);
+  const [models, setModels] = useState<TranscribeModel[] | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<TranscribeModel | null>(null);
 
   const load = useCallback(() => {
     api
@@ -61,7 +61,7 @@ export function ModelsPage() {
     load();
   };
 
-  const doDelete = (m: WhisperModel) => {
+  const doDelete = (m: TranscribeModel) => {
     setConfirmDelete(null);
     act(() => api.deleteModel(m.key), `已刪除 ${m.key}`);
   };
@@ -74,7 +74,7 @@ export function ModelsPage() {
       <div>
         <h1 className="font-display text-2xl font-semibold leading-tight tracking-tight md:text-[28px]">模型</h1>
         <p className="mt-1 text-sm leading-relaxed text-fg-muted">
-          Whisper 語音辨識模型，第一次使用時會自動下載。
+          語音辨識模型，第一次使用時會自動下載。
           {models && (
             <>
               已下載 <span className="font-mono tabular-nums">{downloaded.length}</span> 個，共佔用{" "}
@@ -85,7 +85,7 @@ export function ModelsPage() {
       </div>
 
       {models && (
-        <ul className="glass-card relative rounded-panel p-2" aria-label="Whisper 模型">
+        <ul className="glass-card relative rounded-panel p-2" aria-label="轉錄模型">
           {models.map((m, i) => {
             const partial = m.status === "absent" && m.size_bytes > 0;
             const deletable = m.size_bytes > 0 && m.status !== "downloading";

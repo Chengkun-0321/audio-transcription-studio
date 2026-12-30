@@ -85,7 +85,7 @@ Python、Node.js、nvm、FFmpeg、macOS、Metal 及執行期間的系統暫存�
 os.environ["HF_HOME"] = str(MODELS_DIR)
 ```
 
-因此即使電腦已設定其他 `HF_HOME`，本專案的 Whisper 與 Pyannote 模型仍固定放在本專案 `models/`，不會使用其他專案的模型快取。兩種設定的差異如下：
+因此即使電腦已設定其他 `HF_HOME`，本專案的轉錄與 Pyannote 模型仍固定放在本專案 `models/`，不會使用其他專案的模型快取。兩種設定的差異如下：
 
 - `os.environ.setdefault(...)`：只有外部未設定 `HF_HOME` 時才使用專案路徑。
 - `os.environ[...] = ...`：無條件使用專案路徑，符合本專案的獨立管理需求。
@@ -97,9 +97,10 @@ Git clone 不會下載 AI 模型，模型會在功能第一次使用時按需下
 | 功能 | 模型 | 下載時機 |
 |---|---|---|
 | Whisper 轉錄 | `mlx-community/whisper-<模型>-mlx`（tiny／base／small／medium／large-v2／large-v3），`mlx-community/whisper-large-v3-turbo`（預設） | 第一次用該模型轉錄，或在「模型」頁按下載 |
+| Qwen 轉錄 | `Maxkuo/Qwen3-ASR-1.7B-zh-TW-mlx-q8` 與時間對齊用的 `mlx-community/Qwen3-ForcedAligner-0.6B-8bit`，共約 3.5GB；前者授權為 CC BY-SA 4.0 | 第一次選 `qwen3-asr-tw` 轉錄，或在「模型」頁按下載 |
 | 說話者識別 | `pyannote/speaker-diarization-community-1` 及相依模型 | 第一次勾選說話者識別 |
 
-下載完成後會重用本機模型；正常情況下不會再次下載。Whisper 模型可在「模型」頁查看佔用空間、取消下載或刪除，刪除後下次使用會重新下載。`HF_TOKEN` 只授權 Pyannote gated model，不會安裝 Python、Node.js、FFmpeg，也不會預先下載全部模型。
+下載完成後會重用本機模型；正常情況下不會再次下載。轉錄模型可在「模型」頁查看佔用空間、取消下載或刪除，刪除後下次使用會重新下載。`HF_TOKEN` 只授權 Pyannote gated model，不會安裝 Python、Node.js、FFmpeg，也不會預先下載全部模型。
 
 ## 5. 首次啟用說話者識別
 

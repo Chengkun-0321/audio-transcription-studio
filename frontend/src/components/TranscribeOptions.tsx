@@ -1,5 +1,5 @@
 /**
- * 轉錄設定表單：語言（常用膠囊＋其他下拉）、Whisper 模型（下拉＋本機下載狀態）、
+ * 轉錄設定表單：語言（常用膠囊＋其他下拉）、轉錄模型（下拉＋本機下載狀態）、
  * 進階摺疊區（說話者識別＋人數／音訊修復，iOS 設定列樣式）。上傳彈窗與媒體詳細頁共用。
  */
 import { motion } from "framer-motion";
@@ -7,11 +7,11 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import { COMMON_LANGUAGES, OTHER_LANGUAGES, fmtBytes } from "../lib/format";
-import type { WhisperModel } from "../lib/types";
+import type { TranscribeModel } from "../lib/types";
 import { Select, Switch } from "./ui";
 
 export interface TranscribeSettings {
-  /** Whisper 模型 key（WhisperModel.key） */
+  /** 轉錄模型 key（TranscribeModel.key） */
   model: string;
   language: string;
   diarization: boolean;
@@ -22,10 +22,10 @@ export interface TranscribeSettings {
 
 /** 與後端 config.DEFAULT_MODEL 相同；清單載入後若不存在會改用清單標示的預設 */
 const DEFAULT_MODEL = "large-v3-turbo";
-/** 上次選的模型存在 localStorage（個人偏好；讀寫失敗就用預設） */
+/** 上次選的模型存在 localStorage（個人偏好；讀寫失敗就用預設）。key 沿用舊名，改了會丟掉既有的選擇 */
 const MODEL_KEY = "whisper-model";
 /** 大型模型：選取時提醒記憶體壓力 */
-const LARGE_MODELS = new Set(["large-v2", "large-v3"]);
+const LARGE_MODELS = new Set(["large-v2", "large-v3", "qwen3-asr-tw"]);
 
 /** 預設設定：模型沿用上次選擇。用函式而非常數，每次開表單才讀 localStorage。 */
 export function defaultSettings(): TranscribeSettings {
@@ -41,13 +41,13 @@ export function defaultSettings(): TranscribeSettings {
 const SPEAKER_COUNTS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 /** 下拉選項文字：「large-v3-turbo（推薦）· 1.6 GB · 已下載」 */
-function optionLabel(m: WhisperModel) {
+function optionLabel(m: TranscribeModel) {
   const state = m.status === "downloaded" ? " · 已下載" : m.status === "downloading" ? " · 下載中" : "";
   return `${m.key}${m.default ? "（推薦）" : ""} · ${fmtBytes(m.download_mb * 1e6)}${state}`;
 }
 
 /** 選中模型下方的狀態說明 */
-function statusText(m: WhisperModel) {
+function statusText(m: TranscribeModel) {
   if (m.status === "downloaded") return "已下載，可直接使用。";
   if (m.status === "downloading") return `下載中 ${m.progress ?? 0}%，轉錄會等下載完成後開始。`;
   return `尚未下載，第一次使用會自動下載約 ${fmtBytes(m.download_mb * 1e6)}。`;
@@ -67,7 +67,7 @@ export function TranscribeOptions({
   value: TranscribeSettings;
   onChange: (v: TranscribeSettings) => void;
 }) {
-  const [models, setModels] = useState<WhisperModel[]>([]);
+  const [models, setModels] = useState<TranscribeModel[]>([]);
   const [showOthers, setShowOthers] = useState(
     OTHER_LANGUAGES.some((l) => l.code === value.language),
   );
@@ -136,17 +136,17 @@ export function TranscribeOptions({
         </div>
       </div>
 
-      {/* Whisper 模型 */}
+      {/* 轉錄模型 */}
       <div>
         <div className="mb-2 flex items-center justify-between gap-3">
-          <label htmlFor="whisper-model" className="text-xs font-medium tracking-wide text-fg-muted">
-            Whisper 模型
+          <label htmlFor="transcribe-model" className="text-xs font-medium tracking-wide text-fg-muted">
+            轉錄模型
           </label>
           <Link to="/models" className="text-xs text-fg-muted hover:text-sonar">
             管理模型
           </Link>
         </div>
-        <Select id="whisper-model" value={value.model} onChange={(e) => selectModel(e.target.value)}>
+        <Select id="transcribe-model" value={value.model} onChange={(e) => selectModel(e.target.value)}>
           {models.length === 0 ? (
             <option value={value.model}>{value.model}</option>
           ) : (

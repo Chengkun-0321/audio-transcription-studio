@@ -18,7 +18,7 @@ export interface Job {
   created_at: string;
   completed_at: string | null;
   // -- 轉錄任務專屬 --
-  /** Whisper 模型 key（WhisperModel.key）；顯示一律用 format.ts 的 jobModel() */
+  /** 轉錄模型 key（TranscribeModel.key）；顯示一律用 format.ts 的 jobModel() */
   model?: string;
   /** 舊版任務只有轉錄模式（cheetah/dolphin/whale），由 jobModel() 對應回模型 */
   mode?: string;
@@ -78,12 +78,15 @@ export interface Segment {
   speaker?: string;
 }
 
-/** Whisper 模型與本機狀態（清單與順序由後端 config.WHISPER_MODELS 決定）。 */
-export interface WhisperModel {
+/** 轉錄模型與本機狀態（清單與順序由後端 config.MODELS 決定）。 */
+export interface TranscribeModel {
   /** 模型名稱，同時是建立任務時送出的值（如 "large-v3-turbo"） */
   key: string;
+  engine: "whisper" | "qwen";
   /** Hugging Face repo */
   repo: string;
+  /** Qwen 另外需要的時間對齊模型；大小與下載狀態已併入本項 */
+  aligner_repo?: string;
   /** 參數量（如 "809M"） */
   params: string;
   /** 首次使用需下載的大小（MB，約略值） */

@@ -40,7 +40,7 @@ BACKEND_PORT = _port("BACKEND_PORT", 8000)
 FRONTEND_PORT = _port("FRONTEND_PORT", 3000)
 
 # 模型統一放在專案內 models/hub/（不用 ~/.cache/huggingface），下載後永久保存。
-# mlx-whisper 與 pyannote 都經由 huggingface_hub 下載，HF_HOME 一設就全部生效。
+# 轉錄模型與 pyannote 都經由 huggingface_hub 下載，HF_HOME 一設就全部生效。
 MODELS_DIR = PROJECT_ROOT / "models"
 # 刻意覆寫（非 setdefault）：無論系統有沒有設 HF_HOME，都強制用此專案的 models/。
 os.environ["HF_HOME"] = str(MODELS_DIR)
@@ -48,24 +48,29 @@ os.environ["HF_HOME"] = str(MODELS_DIR)
 # 進度 callback 丟出的例外也會被吞掉（取消不了）。HTTP 能逐塊回報進度、可中止、可續傳。
 os.environ["HF_HUB_DISABLE_XET"] = "1"
 
-# 可選的 Whisper 模型（dict 順序 = 前端顯示順序）；前端清單一律由 GET /api/models 取得。
-# 注意：HF 實際 repo 名只有 large-v3-turbo 沒有 -mlx 後綴，其餘都有（寫錯會 404）。
-# download_mb 是 HF 上的檔案大小，僅供顯示「首次使用會下載多少」。
-WHISPER_MODELS: dict[str, dict] = {
-    "tiny": {"repo": "mlx-community/whisper-tiny-mlx", "params": "39M",
+# 可選的轉錄模型（dict 順序 = 前端顯示順序）；前端清單一律由 GET /api/models 取得。
+# engine 決定由誰轉錄：whisper（transcriber）或 qwen（services/qwen.py）。
+# aligner_repo：Qwen 本身不輸出時間，需要的對齊模型；下載、刪除、大小都與主模型一起算。
+# 注意：whisper 的 HF 實際 repo 名只有 large-v3-turbo 沒有 -mlx 後綴，其餘都有（寫錯會 404）。
+# download_mb 是 HF 上的檔案大小，供顯示「首次使用會下載多少」與下載進度的分母。
+MODELS: dict[str, dict] = {
+    "tiny": {"engine": "whisper", "repo": "mlx-community/whisper-tiny-mlx", "params": "39M",
              "download_mb": 74, "note": "最快，準確度最低，適合試跑"},
-    "base": {"repo": "mlx-community/whisper-base-mlx", "params": "74M",
+    "base": {"engine": "whisper", "repo": "mlx-community/whisper-base-mlx", "params": "74M",
              "download_mb": 144, "note": "很快，清楚的單人語音可用"},
-    "small": {"repo": "mlx-community/whisper-small-mlx", "params": "244M",
+    "small": {"engine": "whisper", "repo": "mlx-community/whisper-small-mlx", "params": "244M",
               "download_mb": 481, "note": "快，適合快速預覽"},
-    "medium": {"repo": "mlx-community/whisper-medium-mlx", "params": "769M",
+    "medium": {"engine": "whisper", "repo": "mlx-community/whisper-medium-mlx", "params": "769M",
                "download_mb": 1525, "note": "較準，速度中等"},
-    "large-v2": {"repo": "mlx-community/whisper-large-v2-mlx", "params": "1.55B",
+    "large-v2": {"engine": "whisper", "repo": "mlx-community/whisper-large-v2-mlx", "params": "1.55B",
                  "download_mb": 3083, "note": "舊版最大模型，部分內容幻覺較少"},
-    "large-v3": {"repo": "mlx-community/whisper-large-v3-mlx", "params": "1.55B",
-                 "download_mb": 3084, "note": "最準，最慢，重要內容用"},
-    "large-v3-turbo": {"repo": "mlx-community/whisper-large-v3-turbo", "params": "809M",
+    "large-v3": {"engine": "whisper", "repo": "mlx-community/whisper-large-v3-mlx", "params": "1.55B",
+                 "download_mb": 3084, "note": "Whisper 中最準，最慢"},
+    "large-v3-turbo": {"engine": "whisper", "repo": "mlx-community/whisper-large-v3-turbo", "params": "809M",
                        "download_mb": 1614, "note": "接近 large-v3 的準確度、快很多，日常推薦"},
+    "qwen3-asr-tw": {"engine": "qwen", "repo": "Maxkuo/Qwen3-ASR-1.7B-zh-TW-mlx-q8", "params": "1.7B",
+                     "aligner_repo": "mlx-community/Qwen3-ForcedAligner-0.6B-8bit",
+                     "download_mb": 3450, "note": "台灣華語專用，有標點，中文會議錯字較少；其他語言請用 Whisper"},
 }
 DEFAULT_MODEL = "large-v3-turbo"
 # 舊版 job 只存轉錄模式（mode），顯示/匯出時對應回模型

@@ -1,4 +1,4 @@
-"""模型 API：Whisper 模型清單與本機狀態、預先下載、取消下載、刪除。"""
+"""模型 API：轉錄模型清單與本機狀態、預先下載、取消下載、刪除。"""
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
@@ -10,7 +10,7 @@ router = APIRouter(prefix="/api/models", tags=["models"])
 
 
 def _check(key: str) -> None:
-    if key not in config.WHISPER_MODELS:
+    if key not in config.MODELS:
         raise HTTPException(404, f"未知的模型: {key}")
 
 

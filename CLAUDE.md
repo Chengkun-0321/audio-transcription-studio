@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 專案概述
 
-深海聲納——單人本地工具：YouTube 下載 + MLX Whisper 轉錄（Apple Silicon Metal 加速）+ 說話者識別 + AI 降噪 + TXT/SRT/DOCX 匯出。無帳號、無資料庫、無 Docker，所有運算在本機。實作細節見 [詳細實作說明.md](詳細實作說明.md)，新機安裝與 HF 授權步驟見 [INSTALLATION_AND_MODELS.md](INSTALLATION_AND_MODELS.md)。[AGENTS.md](AGENTS.md) 是給 Codex 的同內容指引，改動約束時兩邊一起更新。
+深海聲納——單人本地工具：YouTube 下載 + 轉錄（MLX Whisper 或 Qwen3-ASR，Apple Silicon Metal 加速）+ 說話者識別 + AI 降噪 + TXT/SRT/DOCX 匯出。無帳號、無資料庫、無 Docker，所有運算在本機。實作細節見 [詳細實作說明.md](詳細實作說明.md)，新機安裝與 HF 授權步驟見 [INSTALLATION_AND_MODELS.md](INSTALLATION_AND_MODELS.md)。[AGENTS.md](AGENTS.md) 是給 Codex 的同內容指引，改動約束時兩邊一起更新。
 
 ## 常用指令
 
@@ -29,16 +29,17 @@ cd backend && .venv/bin/python -c "from app.main import app" # 後端 import 驗
 
 ### 後端 `backend/app/`（FastAPI + Python 3.12）
 
-- `config.py` 是最先 import 的模組：讀根目錄 `.env`、設 `HF_HOME`，必須在任何 HF 套件載入前完成。路徑、`WHISPER_MODELS`（可選模型清單，前端由 `GET /api/models` 取得，不另存一份）、允許副檔名都集中在此
+- `config.py` 是最先 import 的模組：讀根目錄 `.env`、設 `HF_HOME`，必須在任何 HF 套件載入前完成。路徑、`MODELS`（可選轉錄模型清單，`engine` 決定用 whisper 或 qwen；前端由 `GET /api/models` 取得，不另存一份）、允許副檔名都集中在此
 - `routers/`（media / folders / jobs / models）只做驗證與呼叫；`storage.py` 是唯一碰檔案系統的層；`services/` 是實際工作
 - 長任務用 `BackgroundTasks` 丟 threadpool 跑**同步函式**：轉錄 → `pipeline.run_transcribe_job`，下載 → `downloader.download`
-- 轉錄任務以 `pipeline._job_lock` **一次只跑一個**，等待中維持 `queued`（每秒檢查取消）：mlx_whisper 的 `ModelHolder` 只有一個槽位，並行不同模型會每塊重載模型、記憶體疊加
-- 轉錄流程：`fetch_model`（模型未下載時）→ `denoise`（選，Rust `deep-filter`）→ `load_audio`（f32le 零拷貝、唯讀陣列，轉 torch 用 `audio.to_tensor`）→ `transcriber`（silero-vad 切段 → ≤120s 塊只在停頓處切 → 逐塊 mlx-whisper → 時間戳映射回原軸 → 濾字幕署名幻覺與重複迴圈）→ 寫 `segments.json`
-  - 開說話者識別時 `diarizer.Diarization` 在 **spawn 子行程**跑 pyannote（MPS），**與 Whisper 並行**；進度經共享 `Value` 回傳，取消/失敗直接 terminate，結束後 torch/pyannote/MPS 記憶體隨行程歸還。Whisper 完成後 `assign_speakers` 逐字對齊並在句中換人處切句
+- 轉錄任務以 `pipeline._job_lock` **一次只跑一個**，等待中維持 `queued`（每秒檢查取消）：記憶體只留一個轉錄模型，並行不同模型會每塊重載、記憶體疊加
+- 轉錄流程：`fetch_model`（模型未下載時）→ `denoise`（選，Rust `deep-filter`）→ `load_audio`（f32le 零拷貝、唯讀陣列，轉 torch 用 `audio.to_tensor`）→ `transcriber`（silero-vad 切段 → ≤120s 塊只在停頓處切 → 逐塊交給引擎（mlx-whisper 或 `qwen.py`）→ 時間戳映射回原軸 → 濾字幕署名幻覺與重複迴圈）→ 寫 `segments.json`
+  - 開說話者識別時 `diarizer.Diarization` 在 **spawn 子行程**跑 pyannote（MPS），**與轉錄並行**；進度經共享 `Value` 回傳，取消/失敗直接 terminate，結束後 torch/pyannote/MPS 記憶體隨行程歸還。轉錄完成後 `assign_speakers` 逐字對齊並在句中換人處切句
+  - **Qwen 引擎**（`services/qwen.py`）：Qwen 只輸出有標點的整段文字，另用 ForcedAligner 對齊出逐字時間；標點併入前一個字的 `word`（字詞接起來必須等於句子文字，`assign_speakers` 靠這點判斷不必再轉換），再依標點切句
   - VAD 語音覆蓋率 <20%（歌曲/音樂）時放棄 VAD 整段均分；`auto` 語言在第一塊偵測後鎖定
   - 說話者識別刻意吃**原始音訊**而非降噪檔，用 `exclusive_speaker_diarization`；`denoiser`/`diarizer` 在 pipeline 內延遲 import（torch 不用不載）
-  - **閒置省資源**：`mlx_whisper` 在 `transcribe()` 內才 import（頂層 import 會讓閒置後端多 ~130MB）；轉錄任務數歸零時 `pipeline._release_models()` 清掉 mlx `ModelHolder` 與 MLX Metal 快取（否則常駐 1.5–3GB+）。下個任務重載模型約數秒
-  - **模型下載**（`services/models.py`）：轉錄任務與「模型」頁共用同一套，同一模型只有一條下載執行緒、其他呼叫者加入等待；進度用 `snapshot_download(tqdm_class=…)` 接彙總位元組，取消靠進度回呼丟例外中止，等待中的任務全部取消時下載也一併中止。狀態只存在記憶體；是否已下載只看 `models/hub/` 檔案，不連網。`ensure()` 回傳本機 snapshot 路徑交給 mlx_whisper，載入時不再連網。下載中或有任務使用時不可刪除（409）
+  - **閒置省資源**：`mlx_whisper`／`mlx_qwen3_asr` 用到時才 import（頂層 import 會讓閒置後端多 ~130MB）；轉錄任務數歸零時 `transcriber.release_models()` 清掉兩個引擎的模型與 MLX Metal 快取（否則常駐 1.5–3GB+）。下個任務重載模型約數秒
+  - **模型下載**（`services/models.py`）：轉錄任務與「模型」頁共用同一套，同一模型只有一條下載執行緒、其他呼叫者加入等待；進度用 `snapshot_download(tqdm_class=…)` 接彙總位元組，取消靠進度回呼丟例外中止，等待中的任務全部取消時下載也一併中止。狀態只存在記憶體；是否已下載只看 `models/hub/` 檔案，不連網。一個模型可由多個 repo 組成（Qwen = 轉錄＋對齊 `aligner_repo`），下載、大小、刪除都當成一個。`ensure()` 回傳各 repo 的本機 snapshot 路徑交給引擎，載入時不再連網。下載中或有任務使用時不可刪除（409）
   - 進度權重 fetch_model 30 / denoise 15 / transcribe 70 / diarize 25，未開啟的階段不佔比；進度 = 各階段完成度加權和（並行也正確）
   - 換模型時 transcriber 先清掉 `ModelHolder` 舊模型再載新的（否則兩個同時常駐）；`config.MLX_CACHE_LIMIT_MB` 限制 Metal 快取
 - `segments.json` 是轉錄結果的單一真實來源，TXT/SRT/DOCX 由 `exporter.py` 即時產生，不存副本；檔案保留逐字 `words`（說話者對齊用），但 `GET /api/jobs/{id}/segments` 回應時拿掉（前端用不到，佔整份 JSON 大半）
@@ -80,10 +81,13 @@ cd backend && .venv/bin/python -c "from app.main import app" # 後端 import 驗
 - **不要加回** Whisper 的跨塊 `initial_prompt` 與 `hallucination_silence_threshold`：實測前者慢 2.6 倍、句子黏成 30 秒一段且會傳染錯字，後者會整句漏掉真實語音
 - **`condition_on_previous_text=False` 不可拿掉**：mlx_whisper 預設 True，會把前一個 30 秒窗的錯字與重複往下傳（舊逐字稿 63 個句內重複有 49 個落在塊尾 3 秒內），並觸發大量升溫重試。代價：46 分鐘會議實測約少 1% 真實內容（多為半句或口頭語），重複與亂編明顯減少
 - **mlx-whisper 鎖 0.4.3**：`transcriber._reuse_encoder` 暫時替換 `Whisper.decode`／`forward_with_cross_qk`，讓每窗 encoder 只跑一次（實測輸出逐字相同）。升版前要確認這兩個方法的介面與呼叫順序沒變
+- **Qwen 的繁簡轉換只在 `qwen._to_taiwan`**：輸出多半已是繁體，再過 s2tw 會改壞（只有→隻有、一台→一臺），所以只轉出現簡體專用字的塊；`transcriber._to_traditional` 不套用在 Qwen
+- **mlx-qwen3-asr 鎖 0.4.4**：`qwen.release` 清的是套件內部的 `_ModelHolder`／`_TokenizerHolder`，升版前要確認還在，否則對齊模型會常駐
+- **huggingface_hub 鎖 <2**：2.x 把大檔改放共用的 `hub/blobs/`，`models.delete` 只刪 `models--*` 目錄，會刪不到大檔
 - **MLX 快取上限**：`config.MLX_CACHE_LIMIT_MB`（256）不可拿掉，MLX 預設無上限，實測 large-v3 50 秒內衝破 11GB
 - **HF_TOKEN** 在根目錄 `.env`（gitignore），pyannote gated model 用；帳號需在 HF 網站接受 `pyannote/speaker-diarization-community-1` 條款
-- **中文輸出**：zh 結果一律過 OpenCC（segments 用 s2tw、words 用 s2t 保持字數對齊），不要移除；也不要換回 s2twp，它會改掉說出口的詞（通過→透過、支持→支援）
-- **前後端對應**：模型清單只在 `config.WHISPER_MODELS`；job `stage` 名稱在後端與 `frontend/src/lib/format.ts`（`STAGE_LABEL`）兩邊都要改。舊版 job 只有 `mode`（cheetah/dolphin/whale），靠 `config.LEGACY_MODES` 與 `format.ts` 的 `jobModel()` 對應回模型名，兩邊對照表要一致
+- **中文輸出**：Whisper 的 zh 結果一律過 OpenCC（segments 用 s2tw、words 用 s2t 保持字數對齊），不要移除；也不要換回 s2twp，它會改掉說出口的詞（通過→透過、支持→支援）
+- **前後端對應**：模型清單只在 `config.MODELS`；job `stage` 名稱在後端與 `frontend/src/lib/format.ts`（`STAGE_LABEL`）兩邊都要改。舊版 job 只有 `mode`（cheetah/dolphin/whale），靠 `config.LEGACY_MODES` 與 `format.ts` 的 `jobModel()` 對應回模型名，兩邊對照表要一致
 
 ## 慣例
 

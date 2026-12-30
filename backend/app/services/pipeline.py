@@ -2,14 +2,12 @@
 
 在 FastAPI BackgroundTasks 的 threadpool 執行（同步函式）。轉錄任務一次只跑一個
 （_job_lock 排隊）：GPU 本來就是瓶頸，並行只會讓模型與 activation 疊加佔記憶體，
-且 mlx_whisper 的 ModelHolder 只有一個槽位，不同模型交錯會每塊重載模型。
-開啟說話者識別時，pyannote 在子行程與 Whisper 同時跑（diarizer.Diarization）。
+且同時只留一個轉錄模型在記憶體，不同模型交錯會每塊重載。
+開啟說話者識別時，pyannote 在子行程與轉錄同時跑（diarizer.Diarization）。
 每個階段依權重把 0–100 的進度寫回 job JSON 供前端輪詢；只有主執行緒寫 job 檔。
 """
 from __future__ import annotations
 
-import gc
-import sys
 import tempfile
 import threading
 import traceback
@@ -29,23 +27,6 @@ _job_lock = threading.Lock()
 
 class JobCancelled(Exception):
     """使用者要求終止；在進度回報點拋出以中止整條 pipeline。"""
-
-
-def _release_models() -> None:
-    """釋放 Whisper 模型與 MLX Metal 快取，閒置時不佔數 GB 記憶體。
-
-    只清已載入的模組，不為了釋放反而 import mlx；下個任務會從 models/ 重新載入（數秒）。
-    mlx_whisper 的 ModelHolder 是類別層級快取，不清會永久持有最後用過的模型。
-    pyannote 在子行程執行，任務結束即隨行程釋放，不需要在這裡處理。
-    """
-    holder = sys.modules.get("mlx_whisper.transcribe")
-    if holder is not None:
-        holder.ModelHolder.model = None
-        holder.ModelHolder.model_path = None
-    gc.collect()  # 先回收陣列，再清掉 MLX 留作重用的 Metal buffer
-    mx = sys.modules.get("mlx.core")
-    if mx is not None:
-        mx.clear_cache()
 
 
 def run_transcribe_job(job_id: str, media_dir: Path) -> None:
@@ -68,7 +49,7 @@ def run_transcribe_job(job_id: str, media_dir: Path) -> None:
         with _active_lock:
             _active_jobs -= 1
             if _active_jobs == 0:
-                _release_models()
+                transcriber.release_models()
 
 
 def _wait_turn(job_id: str) -> bool:
@@ -93,7 +74,7 @@ def _run(job_id: str, media_dir: Path) -> None:
     src = storage.source_file(media_dir)
 
     # 進度權重：有開的階段才佔比例；說話者識別與轉錄並行，進度取各階段完成度的加權和
-    fetch = models.local_path(job["model"]) is None  # 首次使用：先下載模型
+    fetch = models.local_paths(job["model"]) is None  # 首次使用：先下載模型
     weights = {"fetch_model": 30 if fetch else 0,
                "denoise": 15 if job["denoise"] else 0,
                "transcribe": 70,
@@ -103,7 +84,7 @@ def _run(job_id: str, media_dir: Path) -> None:
     diar = None  # diarizer.Diarization（子行程）
 
     def report(stage: str, frac: float) -> None:
-        """寫進度並檢查取消；說話者識別子行程失敗也在這裡提早拋出，不必等 Whisper 跑完。"""
+        """寫進度並檢查取消；說話者識別子行程失敗也在這裡提早拋出，不必等轉錄跑完。"""
         fracs[stage] = min(frac, 1.0)
         if diar is not None:
             if diar.done():
@@ -129,7 +110,7 @@ def _run(job_id: str, media_dir: Path) -> None:
         # 下載失敗就不必再花時間降噪；已下載時直接回傳本機路徑，不連網
         if fetch:
             report("fetch_model", 0.0)
-        model_path = models.ensure(job["model"], on_progress=lambda f: report("fetch_model", f))
+        model_paths = models.ensure(job["model"], on_progress=lambda f: report("fetch_model", f))
         if fetch:
             report("fetch_model", 1.0)
 
@@ -146,7 +127,7 @@ def _run(job_id: str, media_dir: Path) -> None:
         # 先標上階段：載入模型＋第一塊可能要數十秒，stage 空著前端會顯示成「排隊中」
         report("transcribe", 0.0)
         result = transcriber.transcribe(
-            speech, model_path, lang,
+            speech, job["model"], model_paths, lang,
             on_progress=lambda f: report("transcribe", f),
         )
         del speech

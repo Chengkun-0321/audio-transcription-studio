@@ -85,7 +85,7 @@ const LEGACY_MODES: Record<string, string> = {
   whale: "large-v3",
 };
 
-/** 轉錄任務使用的 Whisper 模型名（相容舊版的 mode 欄位） */
+/** 轉錄任務使用的模型名（相容舊版的 mode 欄位） */
 export function jobModel(job: Pick<Job, "model" | "mode">): string {
   return job.model ?? (job.mode && LEGACY_MODES[job.mode]) ?? "—";
 }

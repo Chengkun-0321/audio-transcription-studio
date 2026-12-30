@@ -1,10 +1,11 @@
-"""MLX Whisper 轉錄：VAD 切段 + 分塊進度回報 + 繁體中文輸出。
+"""轉錄主流程：VAD 切段 + 分塊進度回報 + 繁體中文輸出；引擎為 mlx-whisper 或 Qwen（qwen.py）。
 
 流程（規格 §3.1/§3.2/§8）:
 1. silero-vad 找出語音區間，切除長靜音 —— Whisper 靜音幻覺的主要防線
 2. 語音區間合併成 <= CHUNK_SECONDS 的塊（只在停頓處切，不切斷字），逐塊丟給
-   mlx-whisper，每塊完成即回報進度（真實進度，非動畫）
-3. 時間戳映射回原始時間軸；濾掉字幕殘留幻覺句與重複迴圈；中文結果用 OpenCC s2tw 轉繁體
+   引擎，每塊完成即回報進度（真實進度，非動畫）
+3. 時間戳映射回原始時間軸；濾掉字幕殘留幻覺句與重複迴圈；Whisper 的中文結果用 OpenCC
+   s2tw 轉繁體（Qwen 在 qwen.py 內轉，規則不同）
 
 刻意不用的 Whisper 選項（實測 large-v3 會議錄音）：
 - initial_prompt 帶上一塊結尾：推理慢 2.6 倍、句子黏成 30 秒一段，還把上一塊的錯字帶進下一塊
@@ -16,14 +17,16 @@ from __future__ import annotations
 
 import gc
 import re
+import sys
 from contextlib import contextmanager
 from itertools import groupby
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 import numpy as np
 
-from ..config import MLX_CACHE_LIMIT_MB
+from .. import config
+from . import qwen
 from .audio import SAMPLE_RATE, to_tensor
 
 CHUNK_SECONDS = 120.0   # 進度粒度與單次推理長度的折衷
@@ -170,35 +173,64 @@ def _to_traditional(segments: list[dict]) -> None:
             w["word"] = s2t.convert(w["word"])
 
 
+def release_models(keep: Sequence[Path] = ()) -> None:
+    """釋放已載入的轉錄模型與 MLX Metal 快取，閒置時不佔數 GB 記憶體；keep 是要保留的模型路徑。
+
+    只清已載入的模組，不為了釋放反而 import mlx；下次使用會從 models/ 重新載入（數秒）。
+    mlx_whisper 的 ModelHolder 是類別層級快取，不清會永久持有最後用過的模型。
+    """
+    holder = sys.modules.get("mlx_whisper.transcribe")
+    if holder is not None and holder.ModelHolder.model_path not in map(str, keep):
+        holder.ModelHolder.model = holder.ModelHolder.model_path = None
+    qwen.release(keep)
+    gc.collect()  # 先回收陣列，再清掉 MLX 留作重用的 Metal buffer
+    mx = sys.modules.get("mlx.core")
+    if mx is not None:
+        mx.clear_cache()
+
+
+def _whisper_chunk(audio: np.ndarray, model: str,
+                   language: Optional[str]) -> tuple[Optional[str], list[dict]]:
+    """用 mlx-whisper 轉錄一塊音訊，回傳 (語言代碼, 句子)；時間以這塊的開頭為 0。"""
+    import mlx_whisper  # 延遲 import：閒置時不佔 ~130MB（numba/scipy/mlx）
+
+    with _reuse_encoder():
+        result = mlx_whisper.transcribe(
+            audio,
+            path_or_hf_repo=model,
+            language=language,
+            word_timestamps=True,
+            condition_on_previous_text=False,
+            verbose=None,
+        )
+    return language or result.get("language"), result["segments"]
+
+
 def transcribe(
     audio: np.ndarray,
-    model_path: Path,
+    model: str,
+    model_paths: list[Path],
     language: Optional[str],
     on_progress: Callable[[float], None] = lambda f: None,
 ) -> dict:
     """主轉錄函式。回傳 {"language", "segments": [{start,end,text,words}], "duration"}。
 
     audio: 16kHz 單聲道 float32 波形（audio.load_audio）
-    model_path: 本機模型目錄（models.ensure 回傳）；給路徑而非 repo 名，mlx_whisper 載入時才不會連網
+    model: config.MODELS 的 key，決定用哪個引擎
+    model_paths: 本機模型目錄（models.ensure 回傳）；給路徑而非 repo 名，載入時才不會連網
     language: None=自動偵測（第一塊偵測後鎖定）；"zh"/"en"/... 指定語言
     on_progress: 每完成一塊回報 0.0–1.0（以語音秒數計，真實進度）
     """
-    # 延遲 import：閒置時不佔 ~130MB（numba/scipy/mlx）
-    import mlx.core as mx
-    import mlx_whisper
-    from mlx_whisper.transcribe import ModelHolder
+    import mlx.core as mx  # 延遲 import，理由同 _whisper_chunk
 
-    model = str(model_path)
+    engine = config.MODELS[model]["engine"]
     total = len(audio) / SAMPLE_RATE
     if len(audio) == 0:
         return {"language": language or "unknown", "segments": [], "duration": total}
 
-    mx.set_cache_limit(MLX_CACHE_LIMIT_MB << 20)
-    if ModelHolder.model_path not in (None, model):
-        # ModelHolder 是先載新模型再丟舊的；先清掉，避免換模型時兩個模型同時常駐
-        ModelHolder.model = ModelHolder.model_path = None
-        gc.collect()
-        mx.clear_cache()
+    mx.set_cache_limit(config.MLX_CACHE_LIMIT_MB << 20)
+    # 換模型時先清掉舊的，避免兩個同時常駐（ModelHolder 是先載新模型再丟舊的）
+    release_models(keep=model_paths)
 
     chunks = _speech_chunks(audio)
 
@@ -220,18 +252,11 @@ def transcribe(
 
     for s, e in chunks:
         offset = s / SAMPLE_RATE
-        with _reuse_encoder():
-            result = mlx_whisper.transcribe(
-                audio[s:e],
-                path_or_hf_repo=model,
-                language=detected,
-                word_timestamps=True,
-                condition_on_previous_text=False,
-                verbose=None,
-            )
-        if detected is None:
-            detected = result.get("language")
-        for seg in result["segments"]:
+        if engine == "qwen":
+            detected, found = qwen.transcribe_chunk(audio[s:e], model_paths, detected)
+        else:
+            detected, found = _whisper_chunk(audio[s:e], str(model_paths[0]), detected)
+        for seg in found:
             text = seg["text"].strip()
             if not text or _is_credit(text):
                 continue
@@ -250,7 +275,7 @@ def transcribe(
 
     if not music:  # 歌曲副歌本來就會連續重複
         segments = _drop_repeats(segments)
-    if (detected or "").startswith("zh"):
+    if engine == "whisper" and (detected or "").startswith("zh"):
         _to_traditional(segments)
 
     return {"language": detected or "unknown", "segments": segments, "duration": total}

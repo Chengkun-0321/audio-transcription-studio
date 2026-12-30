@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
 class JobReq(BaseModel):
     media_id: str
-    model: str = config.DEFAULT_MODEL  # config.WHISPER_MODELS 的 key
+    model: str = config.DEFAULT_MODEL  # config.MODELS 的 key
     language: str = "auto"         # auto | zh | en | ...
     diarization: bool = False
     denoise: bool = False
@@ -28,7 +28,7 @@ class JobReq(BaseModel):
 @router.post("")
 def create_job(req: JobReq, background: BackgroundTasks):
     """建立轉錄任務，立即回傳 job；實際轉錄在 BackgroundTasks threadpool 執行。"""
-    if req.model not in config.WHISPER_MODELS:
+    if req.model not in config.MODELS:
         raise HTTPException(400, f"未知的模型: {req.model}")
     media_dir = storage.find_media_dir(req.media_id)
     if media_dir is None:
